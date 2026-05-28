@@ -1,4 +1,4 @@
-# Manual Funcional — ERP Lety Studio 3D v1.4.3
+# Manual Funcional — ERP Lety Studio 3D v1.4.4
 
 ## Sumário
 1. [Visão Geral](#1-visão-geral)
@@ -23,7 +23,7 @@ ERP para gestão de estúdio de impressão 3D. Gerencia clientes, materiais, imp
 **Padrão arquitetural:** 3 camadas — Apresentação (telas/) → Lógica (utils/) → Dados (banco/)  
 **Instalação:** Baixe o Setup.exe (Inno Setup) em https://github.com/flavioolive-code/ERP_LetyStudio_3d/releases  
 **Dados:** Banco SQLite em `%LOCALAPPDATA%\Lety Studio 3D ERP\BancoDados\erp_lety_studios.db`  
-**Versão atual:** v1.4.3 (27/05/2026)
+**Versão atual:** v1.4.4 (28/05/2026)
 
 ### Navegação principal
 
@@ -774,7 +774,7 @@ Cada cor abre `QColorDialog`. **Clique direito** abre menu:
 | Informação | Fonte |
 |------------|-------|
 | **Nome do App** | `__app_name__` = "Lety Studio 3D ERP" |
-| **Versão** | `__version__` = "1.4.3" |
+| **Versão** | `__version__` = "1.4.4" |
 | **Data de Release** | `__release_date__` = "2026-05-27" |
 | **Copyright** | "© 2026 Lety Studio 3D" |
 | **Site** | `empresa_website` (se configurado) |
