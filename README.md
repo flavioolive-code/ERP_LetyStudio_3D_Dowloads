@@ -1,4 +1,4 @@
-# ERP Lety Studio 3D — Instalador v1.4.4
+# ERP Lety Studio 3D — Instalador v1.4.5
 
 Sistema ERP para gestão de estúdio de impressão 3D.
 
@@ -19,15 +19,20 @@ Baixe o instalador em [Releases](https://github.com/flavioolive-code/ERP_LetyStu
 
 ## Instalação
 
-1. Execute `LetyStudio3D-Setup-v1.4.4.exe`
+1. Execute `LetyStudio3D-Setup-v1.4.5.exe`
 2. Siga as instruções do instalador
 3. O banco de dados SQLite será criado automaticamente na primeira execução
 
 ## Versão
 
-**v1.4.4** (28/05/2026)
+**v1.4.5** (28/05/2026)
 
 ## Changelog
+
+### v1.4.5
+- Bugfix: Valor Venda c/ Desconto não auto-preenche mais ao limpar/tabular campos de desconto
+- `_obter_base_desconto()` retorna valor fresco × quantidade
+- Campos de desconto vazios não mais disparam re-preenchimento
 
 ### v1.4.4
 - Bugfix: Remoção de produto liberada em orçamentos "Aguardando Aprovação"
