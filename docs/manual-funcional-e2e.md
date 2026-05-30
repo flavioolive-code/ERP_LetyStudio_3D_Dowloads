@@ -1,4 +1,4 @@
-# Manual Funcional — ERP Lety Studio 3D v1.4.5
+# Manual Funcional — ERP Lety Studio 3D v1.4.4
 
 ## Sumário
 1. [Visão Geral](#1-visão-geral)
@@ -23,7 +23,7 @@ ERP para gestão de estúdio de impressão 3D. Gerencia clientes, materiais, imp
 **Padrão arquitetural:** 3 camadas — Apresentação (telas/) → Lógica (utils/) → Dados (banco/)  
 **Instalação:** Baixe o Setup.exe (Inno Setup) em https://github.com/flavioolive-code/ERP_LetyStudio_3d/releases  
 **Dados:** Banco SQLite em `%LOCALAPPDATA%\Lety Studio 3D ERP\BancoDados\erp_lety_studios.db`  
-**Versão atual:** v1.4.5 (28/05/2026)
+**Versão atual:** v1.4.4 (28/05/2026)
 
 ### Navegação principal
 
@@ -141,34 +141,6 @@ A navbar tem **3 estilos visuais**: Single Row (92px), Two Row (130px) e Sidebar
 
 Duplo clique em qualquer linha carrega o material no formulário.
 
-#### Importação em Massa (CSV / Excel) — v1.4.2
-
-**Botão "Importar CSV"** na toolbar da tela de Materiais.
-
-1. Clique em **Importar CSV**
-2. Selecione um arquivo `.csv` (UTF-8) ou `.xlsx` (Excel)
-3. O sistema valida, detecta duplicatas por nome e insere em lote
-4. Um relatório é exibido: total de linhas, inseridos, ignorados (duplicatas), erros
-
-**Formato esperado do arquivo:**
-
-| Coluna | Obrigatório | Descrição |
-|--------|-------------|-----------|
-| `nome` | Não | Se vazio, auto-gerado de `tipo` + `cor` |
-| `tipo` | Não | Criado automaticamente nas referências se não existir |
-| `cor` | Não | |
-| `classificacao` | Não | Criado automaticamente nas referências se não existir |
-| `unidade` | Não | Padrão `kg`. Aceita: kg, gr, litro, unidade |
-| `valor` | **Sim** | Preço total pago (R$) |
-| `quantidade` | **Sim** | Quantidade comprada |
-| `estoque` | Não | Estoque inicial (padrão 0) |
-| `fornecedor` | Não | |
-| `observacao` | Não | |
-
-**Cálculo automático:** `custo_unitario = valor / quantidade / 1000` (se kg) ou `valor / quantidade` (demais unidades).
-
-**Modelo:** `Python/utils/modelo_materiais.xlsx` — planilha Excel com cabeçalho e 10 linhas de exemplo.
-
 ---
 
 ### 3.3 Impressoras
@@ -268,7 +240,7 @@ Duplo clique em qualquer linha carrega o material no formulário.
 |----------|-----------|
 | `id_orcamento_atual` | ID do orçamento carregado para edição |
 | `_status_atual` | Status corrente (default "Aguardando Aprovação") |
-| `_produtos` | Dict `{id_temp: {db_id, nome, link, valor_total, materiais, composicao, ...}}` |
+| `_produtos` | Dict `{id_temp: {db_id, nome, link, valor_total, quantidade, materiais, composicao, ...}}` |
 | `_produto_atual` | ID do produto selecionado na lista |
 | `_percentual_lucro` | Margem de lucro (default 100%) |
 | `_param_taxa_falha` a `_param_dias_mes` | Parâmetros vindos do diálogo Composição |
@@ -774,7 +746,7 @@ Cada cor abre `QColorDialog`. **Clique direito** abre menu:
 | Informação | Fonte |
 |------------|-------|
 | **Nome do App** | `__app_name__` = "Lety Studio 3D ERP" |
-| **Versão** | `__version__` = "1.4.5" |
+| **Versão** | `__version__` = "1.4.4" |
 | **Data de Release** | `__release_date__` = "2026-05-27" |
 | **Copyright** | "© 2026 Lety Studio 3D" |
 | **Site** | `empresa_website` (se configurado) |
