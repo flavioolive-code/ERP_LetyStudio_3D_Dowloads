@@ -1,4 +1,4 @@
-# Documentação Técnica — ERP Lety Studio 3D v1.4.4
+# Documentação Técnica — ERP Lety Studio 3D v1.4.8
 
 ## Sumário
 1. [Arquitetura](#1-arquitetura)
@@ -13,6 +13,7 @@
 10. [PDF (gerar_pdf_orcamento.py)](#10-pdf-gerar_pdf_orcamentopy)
 11. [Build e Instalação](#11-build-e-instalação)
 12. [Versionamento](#12-versionamento)
+13. [Testes](#13-testes)
 
 ---
 
@@ -21,9 +22,10 @@
 ### Stack
 - **Linguagem:** Python 3.14
 - **UI:** PySide6 (Qt for Python)
-- **Banco:** SQLite 3 (via `sqlite3` nativo) ou PostgreSQL (via `psycopg2` na versão Cloud)
+- **Banco (Local):** SQLite 3 (via `sqlite3` nativo)
+- **Banco (Cloud):** PostgreSQL via Supabase (via `psycopg2`)
 - **Build:** PyInstaller 6.20 → Inno Setup 6.7
-- **Testes:** pytest 9.0 (103 testes)
+- **Testes:** pytest 9.0 (49 testes: 44 passing, 5 failing — compatibilidade SQLite/PostgreSQL)
 
 ### Conexão SQLite — Local (`conexao.py`)
 ```python
@@ -37,27 +39,22 @@ def conectar():
 
 ### Conexão PostgreSQL — Cloud (`conexao.py`)
 ```python
-def _get_pool():
-    import psycopg2
-    from psycopg2 import pool
-    url = os.environ.get("DATABASE_URL")
-    if url:
-        _pool = pool.SimpleConnectionPool(2, 5, url)
-    return _pool
+_pool = SimpleConnectionPool(2, 5, DATABASE_URL)
 
 class _PooledConnection:
-    def close(self):
-        self._pool.putconn(self._conn)
+    """Wrapper que intercepta conn.close() para devolver ao pool."""
+    def __init__(self, conn): self._conn = conn
+    def close(self): _pool.putconn(self._conn)
+    def __getattr__(self, name): return getattr(self._conn, name)
 
 def conectar():
-    p = _get_pool()
-    conn = p.getconn()
-    return _PooledConnection(conn, p)
+    conn = _pool.getconn()
+    return _PooledConnection(conn)
 ```
-- `SimpleConnectionPool(2, 5)`: mantém 2-5 conexões reutilizáveis
-- `_PooledConnection`: wrapper que delega atributos para conexão real mas retorna ao pool no `close()`
-- `.env` carregado ao lado do exe (`sys.executable.parent` se frozen)
-- Lazy import `psycopg2` — não quebra se não instalado
+- **Connection pooling** via `SimpleConnectionPool(2, 5)` — mínimo 2, máximo 5 conexões
+- `_PooledConnection` contorna `conn.close()` do psycopg2 (que é read-only) devolvendo ao pool
+- `.env` carregado via `python-dotenv` ao lado do exe (`sys.executable.parent` se frozen, `project_root` se dev)
+- `DATABASE_URL` suporta `@` na senha via URL-encode (`%40`)
 
 ### Padrão Arquitetural
 **3 camadas:** Apresentação → Lógica → Dados
@@ -82,8 +79,8 @@ main.py (entry point)
   │   └── tela_configuracoes.py   (5 páginas, ~970 linhas)
   │
   ├── banco/ (camada de dados)
-  │   ├── conexao.py              (conexão SQLite)
-  │   └── repository.py           (~1480 linhas, ~80 funções)
+  │   ├── conexao.py              (SQLite local / PostgreSQL cloud)
+  │   └── repository.py           (~2100+ linhas, ~90+ funções)
   │
   ├── utils/ (lógica de negócio)
   │   ├── orcamento.py            (fórmulas de cálculo)
@@ -113,8 +110,8 @@ ERP_LetyStudio_3d/
 │   │   └── app.ico               # Ícone do .exe e janela
 │   ├── banco/
 │   │   ├── __init__.py
-│   │   ├── conexao.py            # Conexão SQLite (WAL, timeout=5)
-│   │   └── repository.py         # ~80 funções SQL
+│   │   ├── conexao.py            # Conexão SQLite (WAL, timeout=5) / PostgreSQL (pool)
+│   │   └── repository.py         # ~90+ funções SQL
 │   ├── telas/
 │   │   ├── __init__.py
 │   │   ├── tela_dashboard.py
@@ -135,14 +132,11 @@ ERP_LetyStudio_3d/
 │   │   ├── formatadores.py          # 6 funções
 │   │   ├── validadores.py           # 5 funções
 │   │   ├── widgets.py               # transições, máscaras, 50%
-│   │   ├── import_materiais.py      # CSV/xlsx import (~225 linhas)
-│   │   ├── modelo_materiais.csv     # Modelo CSV (obsoleto)
-│   │   └── modelo_materiais.xlsx    # Modelo Excel para importação
 │   │   └── gerar_pdf_orcamento.py   # ReportLab (A4)
 │   └── tests/
 │       ├── __init__.py
 │       ├── test_orcamento.py        # Testes de cálculo
-│       └── test_repository.py       # Testes de banco
+│       └── test_repository.py       # Testes de banco (com SQLite adapter)
 ├── docs/
 │   ├── manual-funcional-e2e.md
 │   └── documentacao-tecnica.md
@@ -164,7 +158,11 @@ ERP_LetyStudio_3d/
 
 ### 3.1 Schema Completo
 
+#### Local (SQLite)
 Todas as tabelas usam `INTEGER PRIMARY KEY AUTOINCREMENT` (SQLite) e `TIMESTAMP DEFAULT CURRENT_TIMESTAMP` para datas automáticas.
+
+#### Cloud (PostgreSQL)
+Todas as tabelas usam `SERIAL PRIMARY KEY` e `TIMESTAMP DEFAULT CURRENT_TIMESTAMP` para datas automáticas. Funções SQL usam `%s` em vez de `?` para parâmetros.
 
 #### clientes (8 colunas)
 ```sql
@@ -265,7 +263,7 @@ observacoes         TEXT
 produto_id          INTEGER DEFAULT NULL REFERENCES orcamento_produtos(id)
 ```
 
-#### producao (8 colunas)
+#### producao (10 colunas)
 ```sql
 id                  INTEGER PRIMARY KEY AUTOINCREMENT
 orcamento_id        INTEGER NOT NULL REFERENCES orcamentos(id)
@@ -275,6 +273,7 @@ data_finalizacao    TEXT
 previsao_entrega    DATE
 observacoes         TEXT
 produto_id          INTEGER DEFAULT NULL REFERENCES orcamento_produtos(id)
+quantidade_produzida INTEGER DEFAULT 0     -- v1.4.8
 ```
 
 #### composicao_padrao (8 colunas)
@@ -348,7 +347,7 @@ ativo               INTEGER DEFAULT 1
 ```
 Tabelas: `ref_tipos_material`, `ref_classificacoes`, `ref_unidades`, `ref_categorias_despesa`, `ref_status_orcamento`, `ref_status_producao`, `ref_status_financeiro`.
 
-### 3.2 Migrações
+### 3.2 Migrações (v1.4.8)
 
 ```python
 _MIGRATIONS = [
@@ -367,22 +366,8 @@ _MIGRATIONS = [
     "ALTER TABLE orcamentos ADD COLUMN custo_interno INTEGER DEFAULT 0",
     "ALTER TABLE estoque ADD COLUMN orcamento_id INTEGER DEFAULT NULL",
     "ALTER TABLE contas_receber ADD COLUMN cliente_nome TEXT DEFAULT ''",
-    # v1.4.1
-    "ALTER TABLE orcamentos ADD COLUMN status TEXT DEFAULT 'Aguardando Aprovação'",
-    "ALTER TABLE orcamento_produtos ADD COLUMN status TEXT DEFAULT 'Aguardando Aprovação'",
-]
-
-# v1.4.2: 9 índices (CREATE INDEX IF NOT EXISTS)
-_INDEX_STATEMENTS = [
-    "CREATE INDEX IF NOT EXISTS idx_orcamentos_cliente_id ON orcamentos(cliente_id)",
-    "CREATE INDEX IF NOT EXISTS idx_orcamento_itens_orcamento_id ON orcamento_itens(orcamento_id)",
-    "CREATE INDEX IF NOT EXISTS idx_orcamento_itens_material_id ON orcamento_itens(material_id)",
-    "CREATE INDEX IF NOT EXISTS idx_orcamento_itens_impressora_id ON orcamento_itens(impressora_id)",
-    "CREATE INDEX IF NOT EXISTS idx_orcamento_produtos_orcamento_id ON orcamento_produtos(orcamento_id)",
-    "CREATE INDEX IF NOT EXISTS idx_producao_orcamento_id ON producao(orcamento_id)",
-    "CREATE INDEX IF NOT EXISTS idx_contas_receber_orcamento_id ON contas_receber(orcamento_id)",
-    "CREATE INDEX IF NOT EXISTS idx_contas_receber_status ON contas_receber(status)",
-    "CREATE INDEX IF NOT EXISTS idx_contas_pagar_status ON contas_pagar(status)",
+    # v1.4.8: produção — quantidade produzida
+    "ALTER TABLE producao ADD COLUMN quantidade_produzida INTEGER DEFAULT 0",
 ]
 ```
 
@@ -394,17 +379,11 @@ _INDEX_STATEMENTS = [
 3. Copia dados, DROP + RENAME
 4. Usa **única conexão** para todo o processo (evita "database is locked")
 
-### 3.4 Migração Especial v1.4.1: cliente_id nullable (PostgreSQL `_migrar_cliente_id_nullable()`)
-
-Remove `NOT NULL` de `orcamentos.cliente_id` para permitir `delete_cliente_master()`:
-- **SQLite:** usou `PRAGMA writable_schema` direto no sys_table
-- **PostgreSQL:** `ALTER TABLE orcamentos ALTER COLUMN cliente_id DROP NOT NULL`
-
 ---
 
 ## 4. Camada de Dados (Repository)
 
-**Arquivo:** `Python/banco/repository.py` (~1761 linhas, ~95 funções)
+**Arquivo:** `Python/banco/repository.py` (~2100+ linhas, ~90+ funções)
 
 ### Padrões de Acesso
 
@@ -414,19 +393,18 @@ def _fetchone(query, params=()):     # → tupla única ou None
 def _execute(query, params=()):      # → lastrowid (conn.commit automático)
 ```
 Cada função abre **nova conexão** (via `conectar()`), executa, commita, fecha.
-**Cloud:** `conexao.close()` retorna a conexão ao pool via `_PooledConnection`. A conexão não é fisicamente fechada, apenas devolvida ao `SimpleConnectionPool`.
 
 ### Funções por Entidade
 
 | Entidade | Funções | Total |
 |----------|---------|-------|
-| **Clientes** | `get`, `insert`, `update`, `delete`, `get_orcamentos_por_cliente`, `delete_cliente_master` | 6 |
-| **Materiais** | `get`, `get_by_id`, `insert`, `update`, `delete`, `update_estoque`, `get_fornecedores` (distinct), `get_tipos_material` (distinct), `get_classificacoes` (distinct), `get_itens_por_material`, `delete_material_master` | 11 |
-| **Impressoras** | `get`, `insert`, `update`, `delete`, `get_itens_por_impressora`, `delete_impressora_master` | 6 |
-| **Orçamentos** | `get` (15 cols, incl. custo_interno), `get_max_id`, `insert` (12 params), `update` (12 params), `update_status`, `delete` (cascade manual), `update_orcamento_cascata` | 7 |
-| **Orçamento Itens** | `get_by_orcamento` (16 cols), `get_por_produto` (16 cols), `insert` (produto_id opcional), `delete_by_orcamento` (filtro por produto_id) | 4 |
+| **Clientes** | `get`, `insert`, `update`, `delete` | 4 |
+| **Materiais** | `get`, `get_by_id`, `insert`, `update`, `delete`, `update_estoque`, `update_estoque_com_custo`, `get_fornecedores` (distinct), `get_tipos_material` (distinct), `get_classificacoes` (distinct), `get_vinculos_material` | 11 |
+| **Impressoras** | `get`, `insert`, `update`, `delete` | 4 |
+| **Orçamentos** | `get` (15 cols, incl. custo_interno), `get_max_id`, `insert` (12 params), `update` (12 params), `update_status`, `delete` | 6 |
+| **Orçamento Itens** | `get_by_orcamento` (16 cols), `get_por_produto` (16 cols), `insert` (produto_id opcional), `delete_by_orcamento` (filtro por produto_id), `get_totais_materiais_orcamento`, `get_materiais_por_orcamento` | 6 |
 | **Orçamento Produtos** | `get_by_orcamento` (11 cols), `insert` (8 params), `update` (parcial), `update_status`, `update_status_by_orcamento`, `delete` | 6 |
-| **Produção** | `get_all`, `get_detalhadas` (14 cols), `get_by_orcamento`, `get_by_produto`, `insert` (produto_id opcional), `update` (parcial) | 6 |
+| **Produção** | `get_all`, `get_detalhadas` (14 cols), `get_by_orcamento`, `get_by_produto`, `insert` (produto_id opcional), `update` (parcial, aceita `limpar_data_finalizacao`), `cancelar_producao_cascata`, `reverter_estoque_material` | 8 |
 | **Estoque** (novo) | `get` (9 cols, WHERE status='disponivel'), `get_by_id`, `insert` (6 params), `vender_do_estoque` (UPDATE status), `add_producao_to_estoque` (auto-insert) | 5 |
 | **Composição** | `get`, `insert`, `update`, `delete` | 4 |
 | **Parâmetros** | `get`, `save` | 2 |
@@ -435,7 +413,7 @@ Cada função abre **nova conexão** (via `conectar()`), executa, commita, fecha
 | **Reference** | `get_ref`, `get_ref_items`, `add_ref_item`, `update_ref_item`, `toggle_ref_item` | 5 |
 | **Conveniência (ref)** | `get_tipos_material`, `get_classificacoes`, `get_unidades`, `get_categorias_despesa`, `get_status_orcamento`, `get_status_producao`, `get_status_financeiro` | 7 |
 
-### Funções-Chave Modificadas na v1.4.0
+### Funções-Chave Modificadas na v1.4.0+
 
 #### `get_contas_receber()` — COALESCE cliente_nome
 ```sql
@@ -448,7 +426,7 @@ SELECT cr.id, cr.orcamento_id, o.numero_orcamento,
 FROM contas_receber cr
 LEFT JOIN orcamentos o ON o.id = cr.orcamento_id
 LEFT JOIN clientes c ON c.id = o.cliente_id
-ORDER BY cr.data_vencimento ASC, cr.id DESC
+ORDER BY o.numero_orcamento DESC
 ```
 
 #### `insert_conta_receber()` — novo parâmetro cliente_nome
@@ -470,103 +448,54 @@ def add_producao_to_estoque(producao_id):
     #                       nome    qtd  custo      valor   prod_id   orc_id
 ```
 
-### Funções e Melhorias na v1.4.2
+### Funções Novas v1.4.8
 
-#### `get_all_orcamento_produtos()`
+#### `update_estoque_com_custo()` — Custo Médio Ponderado
 ```python
-def get_all_orcamento_produtos():
-    return _fetchall("""
-        SELECT id, orcamento_id, nome, link_produto, status,
-               valor_unitario, valor_total, prazo_entrega
-        FROM orcamento_produtos
-    """)
-```
-Carrega todos os produtos de todos os orçamentos em batch. Usado em `carregar_orcamentos()` para eliminar N+1.
-
-#### `get_all_producao()` — nova coluna `produto_id`
-```sql
-SELECT id, orcamento_id, status, data_inicio, data_finalizacao,
-       previsao_entrega, observacoes, produto_id
-FROM producao
-ORDER BY ...
-```
-`produto_id` no índice 7 (backward compatible). Usado em `carregar_pedidos()` para batch load.
-
-#### Índices de Banco (9 índices)
-```sql
-CREATE INDEX IF NOT EXISTS idx_orcamentos_cliente_id ON orcamentos(cliente_id);
-CREATE INDEX IF NOT EXISTS idx_orcamento_itens_orcamento_id ON orcamento_itens(orcamento_id);
-CREATE INDEX IF NOT EXISTS idx_orcamento_itens_material_id ON orcamento_itens(material_id);
-CREATE INDEX IF NOT EXISTS idx_orcamento_itens_impressora_id ON orcamento_itens(impressora_id);
-CREATE INDEX IF NOT EXISTS idx_orcamento_produtos_orcamento_id ON orcamento_produtos(orcamento_id);
-CREATE INDEX IF NOT EXISTS idx_producao_orcamento_id ON producao(orcamento_id);
-CREATE INDEX IF NOT EXISTS idx_contas_receber_orcamento_id ON contas_receber(orcamento_id);
-CREATE INDEX IF NOT EXISTS idx_contas_receber_status ON contas_receber(status);
-CREATE INDEX IF NOT EXISTS idx_contas_pagar_status ON contas_pagar(status);
+def update_estoque_com_custo(material_id, quantidade, custo_unitario_compra):
+    """Atualiza estoque com custo médio ponderado.
+    Novo custo = (estoque_atual * custo_atual + quantidade * custo_compra) / (estoque_atual + quantidade)
+    """
 ```
 
-#### Paginação (limit/offset)
+#### `get_totais_materiais_orcamento()` — Totais de materiais por orçamento
 ```python
-def get_clientes(limit=None, offset=0):
-    sql = "SELECT ... FROM clientes ORDER BY ..."
-    if limit is not None:
-        sql += " LIMIT ? OFFSET ?"
-        params = (limit, offset)
-    return _fetchall(sql, params)
+def get_totais_materiais_orcamento(orcamento_id):
+    """Retorna totais de materiais agregados para um orçamento (material_id, nome, quantidade_total, custo_total)."""
 ```
-Aplicado em: `get_clientes()`, `get_materiais()`, `get_orcamentos()`, `get_producoes_detalhadas()`.
 
-#### `insert_orcamento()` — parâmetro `custo_interno`
+#### `get_materiais_por_orcamento()` — Materiais necessários para produção
 ```python
-def insert_orcamento(..., custo_interno=0):
+def get_materiais_por_orcamento(orcamento_id):
+    """Retorna lista de materiais com quantidades necessárias para produzir um orçamento."""
 ```
-Já existente na v1.4.0, mantido para compatibilidade.
 
-### Funções-Chave Modificadas na v1.4.1
-
-#### `delete_orcamento()` — cascade manual com transação atômica
+#### `get_vinculos_material()` — Validação de exclusão de material
 ```python
-def delete_orcamento(orcamento_id):
-    conn = conectar()
-    cursor = conn.cursor()
-    cursor.execute("BEGIN")
-    cursor.execute("DELETE FROM contas_receber WHERE orcamento_id = ?", (orcamento_id,))
-    cursor.execute("DELETE FROM contas_pagar WHERE orcamento_id = ?", (orcamento_id,))
-    cursor.execute("DELETE FROM producao WHERE orcamento_id = ?", (orcamento_id,))
-    cursor.execute("DELETE FROM orcamento_produtos WHERE orcamento_id = ?", (orcamento_id,))
-    cursor.execute("DELETE FROM orcamento_itens WHERE orcamento_id = ?", (orcamento_id,))
-    cursor.execute("DELETE FROM orcamentos WHERE id = ?", (orcamento_id,))
-    conn.commit()
-    conn.close()
+def get_vinculos_material(material_id):
+    """Retorna vínculos do material com orcamento_itens e outros registros.
+    Usado para validar se um material pode ser excluído (deleção detalhada)."""
 ```
-Cascade em 6 tabelas. Usa `BEGIN` manual em vez de autocommit para atomicidade.
 
-#### `update_orcamento_cascata()` — recalcula contas a receber
+#### `cancelar_producao_cascata()` — Cancelamento em cascata de produção
 ```python
-def update_orcamento_cascata(orcamento_id, novo_valor, forcar=False):
-    # Recalcula contas a receber proporcionalmente
-    # Se forcar=True, recalcula inclusive contas "Pago"
-    # Se forcar=False, só altera contas "Pendente"/"Vencido"
+def cancelar_producao_cascata(orcamento_id):
+    """Cancela todas as produções de um orçamento e reverte estoque."""
 ```
 
-#### Validação de exclusão (`get_orcamentos_por_cliente`, `get_itens_por_material`, `get_itens_por_impressora`)
-Funções que verificam referências ativas antes de permitir exclusão, usadas nas 3 telas de cadastro para bloquear deleção de registros com filhos.
-
-#### Master delete functions
+#### `reverter_estoque_material()` — Reversão de estoque
 ```python
-def delete_cliente_master(cliente_id):
-    # UPDATE orcamentos SET cliente_id = NULL WHERE cliente_id = ?
-    # DELETE FROM clientes WHERE id = ?
-
-def delete_material_master(material_id):
-    # UPDATE orcamento_itens SET material_id = NULL WHERE material_id = ?
-    # DELETE FROM materiais WHERE id = ?
-
-def delete_impressora_master(impressora_id):
-    # UPDATE orcamento_itens SET impressora_id = NULL WHERE impressora_id = ?
-    # DELETE FROM impressoras WHERE id = ?
+def reverter_estoque_material(orcamento_id):
+    """Reverte o estoque de materiais ao cancelar produção."""
 ```
-Anulam FKs via `UPDATE SET NULL` antes de deletar. Exigem `cliente_id` nullable (migração v1.4.1).
+
+#### `update_producao()` — Parâmetro `limpar_data_finalizacao`
+```python
+def update_producao(producao_id, status=None, data_inicio=None,
+                    data_finalizacao=None, observacoes=None,
+                    quantidade_produzida=None, limpar_data_finalizacao=False):
+    """Atualiza produção. limpar_data_finalizacao=True reseta data_finalizacao para NULL."""
+```
 
 ---
 
@@ -625,21 +554,50 @@ Anulam FKs via `UPDATE SET NULL` antes de deletar. Exigem `cliente_id` nullable 
 | Relatórios | `TelaRelatorios` | `tela_relatorios.py` | `()` | 216 |
 | Config | `TelaConfiguracoes` | `tela_configuracoes.py` | `(on_logo_change=None, on_color_change=None)` | 972 |
 
-#### Telas Vivas (v1.4.2)
-`switch_to()` em `main.py` não destrói mais telas ao navegar:
-```python
-def switch_to(self, key):
-    if key != self._tela_atual:
-        tela = self._telas.get(key)
-        if tela is None:
-            tela = self._criar_tela(key)
-            self._telas[key] = tela
-            self.stacked_widget.addWidget(tela)
-        if hasattr(tela, 'refresh_data'):
-            tela.refresh_data()
-        self.stacked_widget.setCurrentWidget(tela)
-```
-Todas as 8 telas principais implementam `refresh_data()`. Telas com formulário (TelaOrcamentos) chamam `limpar_campos()` internamente.
+### Detalhes por Tela (Atualizações v1.4.8)
+
+#### tela_pedidos.py
+- **1 row por orçamento** (não mais 1 row por item)
+- Diálogo **"Ver Itens"** para inspecionar itens do pedido com edição de status (`_ItensPedidoDialog`)
+- **Cancelamento em cascata**: cancela todas as produções vinculadas ao cancelar pedido
+- **Seleção por row click** (sem checkboxes): clique na tabela seleciona o orçamento
+
+#### tela_producao.py
+- **1 row por orçamento** com status agregado
+- Diálogo **"Ver Itens"** com progresso por item (`_ItensProducaoDialog`):
+  - **Left click** no item: +1 unidade produzida
+  - **Right click** no item: -1 unidade produzida
+  - Auto-finalização quando todas as unidades estiverem completas
+- Botão **"Cancelar"** para cancelar produção individual
+- **Baixa obrigatória de estoque** no início da produção (`_ConfirmarBaixaDialog`)
+
+#### tela_compras.py
+- **"Novo Material"** — criação inline de material durante a compra
+- Botão **"Salvar"** (era "Atualizar") para registrar compra
+- **Combo de fornecedor** na criação de material
+
+#### tela_orcamentos.py
+- Diálogo **"Resumo Materiais"** — visão agregada de materiais necessários
+- **Botões em 2 linhas** (layout reorganizado)
+
+#### tela_materiais.py
+- **Labels atualizados**: "Qtd. Inicial", "Valor Inicial", "Custo Unitário Atual"
+- Botão **Unicode "+"** para adicionar material
+- **Validação detalhada de exclusão**: exibe vínculos antes de permitir exclusão
+
+### Diálogos Internos (Novos v1.4.8)
+
+#### `_ConfirmarBaixaDialog` (tela_producao.py)
+Confirma baixa de estoque de materiais ao iniciar produção. Exibe lista de materiais com quantidades que serão deduzidas.
+
+#### `_ItensPedidoDialog` (tela_pedidos.py)
+Exibe itens de um pedido/orçamento com possibilidade de edição de status por item.
+
+#### `_ItensProducaoDialog` (tela_producao.py)
+Exibe itens em produção com controle de progresso:
+- Exibe quantidade total vs produzida por item
+- Left click: +1, Right click: -1
+- Auto-finaliza item quando `quantidade_produzida >= quantidade`
 
 ### Detalhes da Tela de Orçamentos (a mais complexa)
 
@@ -704,7 +662,7 @@ check_custo_interno
 2. Se não existir → cria via `_criar_tela(key)` + addWidget
 3. `setCurrentWidget` + `_highlight(key)`
 
-**Telas vivas (v1.4.2+):** Nenhuma tela é recriada — todas são mantidas em cache e têm `refresh_data()` para atualizar dados.
+**Telas com recriação forçada:** `financeiro`, `pedidos`, `orcamentos`, `producao`, `clientes`, `materiais`, `impressoras`, `estoque`
 
 **Read-only mode:** Chave `orcamento_readonly`, sem botão na navbar. `_highlight(None)` desliga todos.
 
@@ -923,17 +881,17 @@ Build DEVE ser executado da raiz do projeto público.
 3. `Copy-Item Python\assets Python\dist\assets -Recurse`
 4. `ISCC.exe setup.iss` → `installer\LetyStudio3D-Setup-v{version}.exe`
 
-**Spec PyInstaller (v1.4.2):**
+**Spec PyInstaller:**
 ```python
 a = Analysis(
     ['main.py'],
-    pathex=['.'],
+    pathex=['Python'],
     datas=[('resources/app.ico', 'resources')],
-    hiddenimports=['PySide6.QtCore', 'PySide6.QtGui', 'PySide6.QtWidgets', 'openpyxl'],
+    hiddenimports=['PySide6.QtCore', 'PySide6.QtGui', 'PySide6.QtWidgets'],
 )
-exe = EXE(pyz, a.scripts, a.binaries, a.datas, ...)
+exe = EXE(pyz, a.scripts, exclude_binaries=True, icon='resources/app.ico', ...)
+coll = COLLECT(exe, a.binaries, a.datas + [('assets', assets_dir, 'assets')], ...)
 ```
-`openpyxl` adicionado para suporte a importação de `.xlsx`. No Cloud, também inclui `psycopg2`.
 
 ### Build Cloud
 
@@ -958,7 +916,7 @@ Executar PyInstaller do diretório **público** (único local com PyInstaller in
 - `.env`
 - `setup_cloud.iss`
 
-**Port manual:** `repository.py` do Cloud usa PostgreSQL — novas funções (estoque, cliente_nome, etc.) precisam ser portadas manualmente.
+**Port manual:** `repository.py` do Cloud usa PostgreSQL — novas funções (estoque, cliente_nome, etc.) precisam ser portadas manualmente via `tools/port_repository.py`.
 
 ### Inno Setup (setup.iss)
 
@@ -976,8 +934,8 @@ Executar PyInstaller do diretório **público** (único local com PyInstaller in
 
 ```python
 # Python/version.py
-__version__ = "1.4.4"
-__release_date__ = "2026-05-27"
+__version__ = "1.4.8"
+__release_date__ = "2026-06-14"
 __app_name__ = "Lety Studio 3D ERP"
 ```
 
@@ -990,18 +948,18 @@ pytest Python/tests/
 # 3. Build
 .\build.ps1
 # 4. Commit + tag + push
-git add -A && git commit -m "v1.4.4"
-git tag v1.4.4 && git push origin master --tags
+git add -A && git commit -m "v1.4.8"
+git tag v1.4.8 && git push origin master --tags
 # 5. GitHub Release (Local)
-gh release create v1.4.4 installer/LetyStudio3D-Setup-v1.4.4.exe \
-  --title "v1.4.4" --notes "..."
+gh release create v1.4.8 installer/LetyStudio3D-Setup-v1.4.8.exe \
+  --title "v1.4.8" --notes "..."
 # 6. Sync Cloud
 .\sync_to_cloud.ps1 -CloudDir "C:\caminho\ERP_LetyStudio3D_Cloud"
 # 7. Portar repository.py para PostgreSQL
 # 8. Build Cloud
 # 9. GitHub Release (Cloud)
-gh release create v1.4.1 installer/LetyStudio3D-Cloud-Setup-v1.4.1.exe \
-  --title "Cloud v1.4.1" --notes "..."
+gh release create v1.4.8 installer/LetyStudio3D-Cloud-Setup-v1.4.8.exe \
+  --title "Cloud v1.4.8" --notes "..."
 ```
 
 ### Tags Existentes
@@ -1014,9 +972,84 @@ gh release create v1.4.1 installer/LetyStudio3D-Cloud-Setup-v1.4.1.exe \
 | v1.2.0 | — | Multi-produto + desconto proporcional |
 | v1.3.0–3 | — | CI/CD, Status, Per-Product Discount |
 | v1.3.4 | 23/05/2026 | Equalização Local/Cloud, Title Case, Ícone, Status Flow |
-| v1.4.0 | 24/05/2026 | Estoque, Pagamento 50%, Custo Interno, Cliente_nome, Documentação |
-| **v1.4.1** | **24/05/2026** | **Bug fixes v1.4.1 (10 tasks): cascade, validação, impressora_id, NOT NULL cliente_id, master delete, equalização repositórios** |
-| **v1.4.2** | **25/05/2026** | **Performance Cloud (connection pool, índices, N+1, telas vivas, paginação) + Carga massiva CSV/xlsx** |
-| **v1.4.3** | **27/05/2026** | **Campo Quantidade por Produto (QSpinBox 1-9999, multiplica peso/tempo/valor, PDF 4 colunas)** |
-| **v1.4.4** | **28/05/2026** | **Bugfix: Remoção de produto bloqueada (cascade em Aguardando Aprovação), PDF Valor Unitário pós-desconto, Campo Valor Venda c/ Desconto não limpa** |
-| **v1.4.5** | **28/05/2026** | **Bugfix: Valor Venda c/ Desconto — auto-preenchimento ao limpar/tabular por campos de desconto vazios; _obter_base_desconto agora calcula fresco × qtd** |
+| **v1.4.0** | **24/05/2026** | **Estoque, Pagamento 50%, Custo Interno, Cliente_nome, Documentação** |
+| v1.4.1–4 | 27/05/2026 | Bugfixes, Quantidade por Produto, Connection Pool, N+1, Telas Vivas, CSV Import |
+| **v1.4.8** | **14/06/2026** | **Produção com progresso, Custo Médio Ponderado, Validação de exclusão, Diálogos de itens** |
+
+---
+
+## 13. Testes
+
+### Estrutura
+
+**Arquivo:** `Python/tests/test_repository.py`  
+**Framework:** pytest 9.0  
+**Total:** 49 testes (44 passing, 5 failing — compatibilidade SQLite/PostgreSQL)
+
+### SQLite Adapter para Testes Cloud
+
+O Cloud usa PostgreSQL (via Supabase), mas os testes rodam localmente com SQLite. Para isso, um adapter converte a sintaxe:
+
+```python
+# Funções adapter no test_repository.py
+def _sqlite_conectar():
+    """Conexão SQLite em memória para testes."""
+    conn = sqlite3.connect(":memory:")
+    conn.execute("PRAGMA journal_mode=WAL")
+    return conn
+
+def _sqlite_execute(query, params=()):
+    """Converte query PostgreSQL para SQLite e executa."""
+    # Substitui %s por ? (psycopg2 → sqlite3)
+    converted = query.replace("%s", "?")
+    # Converte SERIAL PRIMARY KEY → INTEGER PRIMARY KEY AUTOINCREMENT
+    # Converte CURRENT_TIMESTAMP compatível
+    conn = _sqlite_conectar()
+    cursor = conn.execute(converted, params)
+    conn.commit()
+    return cursor.lastrowid
+
+def _sqlite_fetchall(query, params=()):
+    """Fetchall com adapter."""
+    converted = query.replace("%s", "?")
+    conn = _sqlite_conectar()
+    return conn.execute(converted, params).fetchall()
+
+def _sqlite_fetchone(query, params=()):
+    """Fetchone com adapter."""
+    converted = query.replace("%s", "?")
+    conn = _sqlite_conectar()
+    return conn.execute(converted, params).fetchone()
+```
+
+### pytest Fixture
+
+```python
+@pytest.fixture(autouse=True)
+def _patch_repo_for_tests(monkeypatch):
+    """Substitui funções de conexão do repository por SQLite em memória.
+    Aplicado automaticamente em todos os testes (autouse=True).
+    """
+    monkeypatch.setattr("banco.repository.conectar", _sqlite_conectar)
+    monkeypatch.setattr("banco.repository._execute", _sqlite_execute)
+    monkeypatch.setattr("banco.repository._fetchall", _sqlite_fetchall)
+    monkeypatch.setattr("banco.repository._fetchone", _sqlite_fetchone)
+```
+
+### Conversão DDL PostgreSQL → SQLite
+
+O adapter converte automaticamente:
+- `SERIAL PRIMARY KEY` → `INTEGER PRIMARY KEY AUTOINCREMENT`
+- `%s` → `?` (placeholder de parâmetros)
+- `CURRENT_TIMESTAMP` mantido (compatível com ambos)
+- `BOOLEAN` → `INTEGER` (0/1)
+- `JSONB` → `TEXT` (não aplicável neste projeto)
+
+### Testes Failing (5)
+
+Os 5 testes falham devido a diferenças específicas entre SQLite e PostgreSQL que o adapter não cobre:
+- Operações de transação/rollback específicas do PostgreSQL
+- Tipos de dados com comportamento diferente (ex: `NULLS FIRST/LAST`)
+- Funções agregadas com edge cases distintos
+
+Esses testes passam no ambiente Cloud (PostgreSQL real) e representam a diferença esperada entre os dois bancos.

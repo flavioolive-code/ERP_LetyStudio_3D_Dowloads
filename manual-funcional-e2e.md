@@ -1,4 +1,4 @@
-# Manual Funcional — ERP Lety Studio 3D v1.4.8
+# Manual Funcional — ERP Lety Studio 3D v1.4.9
 
 ## Sumário
 1. [Visão Geral](#1-visão-geral)
@@ -13,6 +13,17 @@
 10. [Navegação e Aparência](#10-navegação-e-aparência)
 11. [Fluxos E2E Completos](#11-fluxos-e2e-completos)
 
+### Novas Funcionalidades (v1.4.9)
+- [4.1.1 Resumo de Materiais por Orçamento](#411-resumo-de-materiais-por-orçamento)
+- [4.2.1 Seleção por Clique em Pedidos](#421-seleção-por-clique-em-pedidos)
+- [4.2.2 Cancelamento Cascade de Pedidos](#422-cancelamento-cascade-de-pedidos)
+- [4.3.1 Baixa Automática de Material ao Iniciar Produção](#431-baixa-automática-de-material-ao-iniciar-produção)
+- [4.3.2 Rastreamento de Quantidade na Produção](#432-rastreamento-de-quantidade-na-produção)
+- [4.3.3 Cancelamento de Produção](#433-cancelamento-de-produção)
+- [4.4 Módulo de Compras](#44-módulo-de-compras)
+- [3.2.1 Detalhes ao Excluir Material](#321-detalhes-ao-excluir-material)
+- [5.1 Custo Médio Ponderado (CMP)](#51-custo-médio-ponderado-cmp)
+
 ---
 
 ## 1. Visão Geral
@@ -23,17 +34,17 @@ ERP para gestão de estúdio de impressão 3D. Gerencia clientes, materiais, imp
 **Padrão arquitetural:** 3 camadas — Apresentação (telas/) → Lógica (utils/) → Dados (banco/)  
 **Instalação:** Baixe o Setup.exe (Inno Setup) em https://github.com/flavioolive-code/ERP_LetyStudio_3d/releases  
 **Dados:** Banco SQLite em `%LOCALAPPDATA%\Lety Studio 3D ERP\BancoDados\erp_lety_studios.db`  
-**Versão atual:** v1.4.8 (01/06/2026)
+**Versão atual:** v1.4.9 (14/06/2026)
 
 ### Navegação principal
 
-O sistema possui **12 telas** organizadas em 5 grupos na barra de navegação (navbar):
+O sistema possui **13 telas** organizadas em 5 grupos na barra de navegação (navbar):
 
 | Grupo | Telas |
 |-------|-------|
 | (sem grupo) | Dashboard |
 | Cadastros | Clientes, Materiais, Impressoras, Composição |
-| Operacional | Orçamentos, Pedidos, Produção, **Estoque** |
+| Operacional | Orçamentos, Pedidos, Produção, **Estoque**, **Compras** |
 | Financeiro | Financeiro, Relatórios |
 | (sem grupo) | Configurações |
 
@@ -140,6 +151,17 @@ A navbar tem **3 estilos visuais**: Single Row (92px), Two Row (130px) e Sidebar
 12 colunas: `ID`, `Nome`, `Tipo`, `Cor`, `Classificação`, `Quantidade`, `Valor (R$)`, `Custo`, `Estoque` (com unidade), `Fornecedor`, `Observação`, `Ativo`.
 
 Duplo clique em qualquer linha carrega o material no formulário.
+
+#### 3.2.1 Detalhes ao Excluir Material
+
+Ao clicar "Excluir Material", o sistema verifica vínculos antes de confirmar:
+
+**Diálogo de confirmação mostra:**
+- Lista de **orçamentos vinculados** (número, cliente, status) — orçamentos que usam este material nas linhas de material
+- Lista de **produções vinculadas** (ID, status, orçamento) — produções associadas a esses orçamentos
+- Mensagem de aviso sobre o impacto da exclusão
+
+**Regra:** Se existirem vínculos, o diálogo exibe a lista completa para que o usuário tome decisão informada. A exclusão continua sendo física (não soft delete).
 
 ---
 
@@ -420,6 +442,32 @@ desconto_percentual = total_desc / total_produtos * 100
 
 **Ágio (desconto negativo):** Se `Valor Venda c/ Desconto > Valor Final`, o desconto fica negativo. O PDF omite a linha de desconto quando `desc_valor = 0`. Para ágio, o desconto não é exibido (apenas o valor final ajustado).
 
+#### 4.1.1 Resumo de Materiais por Orçamento
+
+**Acesso:** Botão "Resumo Materiais" na tela de Orçamentos  
+**Pré-requisito:** Orçamento selecionado na tabela com itens de material cadastrados
+
+**Função:** Consolida todos os materiais necessários para o orçamento (de todos os produtos) e compara com o estoque atual, indicando se há material suficiente.
+
+**Tabela (6 colunas):**
+
+| Coluna | Descrição |
+|--------|-----------|
+| **Material** | Nome do material (Tipo + Cor) |
+| **Total Necessário** | Soma do peso de todos os itens desse material em todos os produtos do orçamento |
+| **Unidade** | Unidade do material (Kg, Gr, Un) |
+| **Estoque Atual** | Quantidade em estoque (`materiais.estoque`) |
+| **Status** | `OK` (estoque >= necessário) ou `Insuficiente` (estoque < necessário) — com cor verde/vermelha |
+| **Sugestão Compra** | Quantidade sugerida para compra (`necessário - estoque`) — só aparece quando estoque insuficiente |
+
+**Fluxo:**
+1. Carrega todos os itens de material do orçamento (todos os produtos)
+2. Agrega por material (soma pesos iguais)
+3. Consulta estoque atual de cada material
+4. Exibe tabela com status e sugestão de compra
+
+**Útil para:** Verificar disponibilidade de matéria-prima antes de iniciar produção e planejar compras.
+
 ---
 
 ### 4.2 Pedidos
@@ -434,6 +482,14 @@ desconto_percentual = total_desc / total_produtos * 100
 #### Tabela
 
 12 colunas: `""` (checkbox, 30px), `ID`, `Número`, `Cliente` (200px), `Status` (80px), `Alerta` (50px), `Produto` (150px), `Valor`, `Prazo Entrega`, `Data Criação`, `Data Aprovação`, `Produção` (stretch).
+
+#### 4.2.1 Seleção por Clique em Pedidos
+
+**Comportamento de seleção (v1.4.9):**
+- **Clique simples** na linha → seleciona a linha (substitui seleção anterior)
+- **Ctrl+clique** → adiciona/remove a linha da seleção múltipla
+- **Checkbox removido** — seleção é feita diretamente pela linha da tabela
+- Botões "Aprovar Selecionados" e "Cancelar Selecionados" funcionam com base nas linhas selecionadas
 
 **Cores de Alerta (coluna "Alerta"):**
 | Situação | Cor |
@@ -464,7 +520,28 @@ Mudar o combo → `_on_status_changed_inline`:
 | Botão | Ação |
 |-------|------|
 | **Aprovar Selecionados** | Itera orçamentos com checkbox marcado. Para cada:<br>• Multi-produto: aprova apenas se todos os produtos estiverem aprovados<br>• Verifica `custo_interno` — se sim, NÃO cria conta a receber<br>• Se não: pergunta 50% antes de criar contas<br>• Cria produção "AGUARDANDO" |
-| **Cancelar Selecionados** | Itera selecionados. Para cada:<br>• **Bloqueia** se produção estiver ativa (não "FINALIZADO" nem "Cancelado") → mostra warning e PULA<br>• Atualiza status para "Cancelado"<br>• Se não for custo_interno: chama `cancelar_contas_receber_por_orcamento()` — marca como "Cancelado" todas as Pendente/Vencido |
+| **Cancelar Selecionados** | Itera selecionados. Para cada:<br>• Atualiza status para "Cancelado"<br>• **Cancelamento cascade:** cancela TODAS as produções vinculadas + TODAS as contas a receber<br>• Se produção estiver `FINALIZADO`: pergunta "Reverter estoque de matéria-prima?"<br>• Se não for custo_interno: chama `cancelar_contas_receber_por_orcamento()` — marca como "Cancelado" todas as Pendente/Vencido |
+
+#### 4.2.2 Cancelamento Cascade de Pedidos
+
+**Fluxo completo ao cancelar um pedido (v1.4.9):**
+
+```
+1. Usuário seleciona pedido(s) e clica "Cancelar Selecionados"
+2. Para cada pedido:
+   a. Busca todas as produções vinculadas (qualquer status)
+   b. Para cada produção:
+      - Se FINALIZADO: pergunta "Reverter estoque de matéria-prima?"
+        • SIM: reverte estoque (deduz quantidade produzida)
+        • NÃO: mantém estoque
+      - Marca produção como "Cancelado"
+   c. Cancela contas a receber (Pendente/Vencido → Cancelado)
+   d. Atualiza orçamento para "Cancelado"
+```
+
+**Diferença do fluxo anterior:**
+- **Antes:** Bloqueava cancelamento se produção estivesse ativa → "Cancele a produção antes"
+- **Agora:** Cancela tudo em cascata automaticamente, sem necessidade de cancelar produções manualmente
 
 ---
 
@@ -475,7 +552,58 @@ Mudar o combo → `_on_status_changed_inline`:
 
 #### Tabela
 
-14 colunas: `""` (checkbox, 30px), `ID`, `Orçamento`, `Cliente` (180px), `Produto` (150px), `Status`, `Data Início`, `Previsão`, `Prazo Entrega`, `Data Final`, `Valor`, `Link Produto` (180px), `Observações`, `""` (stretch).
+15 colunas: `ID`, `Orçamento`, `Cliente` (180px), `Produto` (150px), `Status`, `Progresso`, `Data Início`, `Previsão`, `Prazo Entrega`, `Data Final`, `Valor`, `Link Produto` (180px), `Observações`.
+
+#### 4.3.1 Baixa Automática de Material ao Iniciar Produção
+
+**Ação:** Clique no botão "Iniciar Produção" (ou combo de status mudando para "Em Produção")
+
+**Fluxo:**
+1. Sistema calcula materiais necessários (itens de material do orçamento × quantidade do produto)
+2. Abre diálogo `_ConfirmarBaixaDialog` mostrando:
+
+| Coluna | Descrição |
+|--------|-----------|
+| Material | Nome do material (Tipo + Cor) |
+| Necessário | Quantidade necessária (peso × quantidade_produto) |
+| Estoque | Quantidade atual em estoque |
+| Status | OK (verde) ou Insuficiente (vermelho) |
+
+3. **Se estoque OK para todos:** Botão "Confirmar Baixa" habilitado
+4. **Se estoque insuficiente:** Botão desabilitado, aviso vermelho "Estoque insuficiente para iniciar produção" — **BLOQUEIA o início**
+5. Ao confirmar: deduz estoque automaticamente via `update_estoque(material_id, -quantidade)`
+
+**Importante:** A baixa é obrigatória. Não é possível iniciar produção sem estoque suficiente.
+
+#### 4.3.2 Rastreamento de Quantidade na Produção
+
+**Campos por produção:**
+- `quantidade` — total de unidades (vinda de `orcamento_produtos.quantidade`)
+- `quantidade_produzida` — unidades já concluídas
+
+**Tela principal — coluna "Progresso":**
+- Exibe `"{produzido}/{total}"` (ex: "2/4")
+- Indica visualmente o andamento da produção
+
+**Diálogo "Ver Itens":**
+- Acessível via botão na linha da produção
+- Mostra progresso por item individual
+- **Clique esquerdo** no progresso → incrementa +1 (`quantidade_produzida += 1`)
+- **Clique direito** no progresso → decrementa -1 (`quantidade_produzida -= 1`)
+
+**Automação de status:**
+| Condição | Resultado |
+|----------|-----------|
+| `quantidade_produzida >= quantidade` | Status muda automaticamente para `FINALIZADO` |
+| Decrementa de completo (ex: de 4/4 volta para 3/4) | Status volta para `EM_PRODUCAO` |
+| Todos os itens de um pedido com `FINALIZADO` | Pedido muda automaticamente para "Finalizado" |
+
+#### 4.3.3 Cancelamento de Produção
+
+**Botão "Cancelar" na tela de Produção:**
+- Cancela a produção individual
+- Se produção estava `FINALIZADO`: pergunta "Reverter estoque de matéria-prima?"
+- **Removido bloqueio:** Antes era necessário cancelar produção antes de cancelar pedido. Agora o cancelamento cascade nos Pedidos cuida disso automaticamente (ver seção 4.2.2)
 
 #### Status e Transições
 
@@ -493,15 +621,80 @@ O combo de status em cada linha só exibe as transições válidas (mesma regra 
 
 | Botão | Ação |
 |-------|------|
-| **Iniciar Produção** | Muda status para `EM_PRODUCAO`, registra `data_inicio = agora` |
+| **Iniciar Produção** | Abre `_ConfirmarBaixaDialog` para baixa de material (ver seção 4.3.1). Se confirmado: muda status para `EM_PRODUCAO`, registra `data_inicio = agora`, deduz estoque |
 | **Pausar** | Muda para `PAUSADO` |
 | **Finalizar** | Muda para `FINALIZADO`, registra `data_finalizacao = agora`. **Adiciona ao estoque automaticamente** se o orçamento tiver `custo_interno=1` |
+| **Cancelar** | Cancela produção individual. Se `FINALIZADO`, pergunta reverter estoque |
+| **Ver Itens** | Abre diálogo de rastreamento de progresso por item (ver seção 4.3.2) |
 | **Ver Orçamento** | Abre orçamento em **modo leitura** (todos os campos visíveis, sem ações) |
 | **Recarregar** | Atualiza tabela |
 
 **Estoque automático:** Quando `FINALIZADO`, chama `add_producao_to_estoque(producao_id)` que:
 1. Verifica se o orçamento tem `custo_interno=1`
 2. Se sim, insere na tabela `estoque` com nome do produto e `valor_bruto` como custo
+
+---
+
+### 4.4 Módulo de Compras
+
+**Acesso:** Navbar > Operacional > Compras  
+**Função:** Gerenciar ordens de compra de materiais, com atualização automática de estoque e custo médio ponderado.
+
+#### Criar Ordem de Compra
+
+**Campos do cabeçalho:**
+
+| Campo | Widget | Detalhes |
+|-------|--------|----------|
+| **Fornecedor** | `QComboBox` editável | Populado com `get_fornecedores()`. Com `QCompleter` |
+| **Data da Compra** | `QDateEdit` | Default: data atual |
+| **Data de Vencimento** | `QDateEdit` | Para criação de conta a pagar |
+| **Observações** | `QLineEdit` | Texto livre |
+
+#### Adicionar Itens
+
+Cada item da compra:
+
+| Campo | Widget | Detalhes |
+|-------|--------|----------|
+| **Material** | `QComboBox` | Lista de materiais cadastrados |
+| **Quantidade** | `QLineEdit` | Quantidade comprada |
+| **Valor Unitário** | `QLineEdit` | Custo por unidade |
+
+**Botão "Novo Material":** Abre diálogo inline para criar material diretamente da tela de Compras:
+
+| Campo | Obrigatório | Detalhes |
+|-------|-------------|----------|
+| Nome | Sim | Nome do material |
+| Tipo | Sim | Combo editável (PLA, PETG, etc) |
+| Cor | Não | Texto livre |
+| Classificação | Sim | Combo editável (Filamento, Cola, etc) |
+| Unidade | Sim | Combo (Kg, Gr, Un) |
+| Fornecedor | Não | Combo editável |
+
+Após salvar, o novo material aparece automaticamente no combo de materiais do item.
+
+#### Salvar Compra
+
+**Botão "Salvar":** Valida fornecedor, pelo menos 1 item, quantidades e valores. Salva cabeçalho + itens no banco.
+
+#### Receber Compra
+
+**Botão "Receber Compra":** Disponível após salvar. Executa:
+
+1. **Atualiza estoque** de cada material: `update_estoque(material_id, +quantidade)`
+2. **Recalcula custo médio ponderado (CMP)** para cada material:
+   ```
+   CMP = (estoque_atual × custo_atual + qtd_nova × custo_compra) / (estoque_atual + qtd_nova)
+   ```
+3. **Atualiza `materiais.custo_unitario`** com o CMP calculado
+4. **Cria conta a pagar** com:
+   - `descricao`: "Compra - {fornecedor} - {data}"
+   - `valor`: soma total da compra
+   - `data_vencimento`: vencimento informado no cabeçalho
+   - `status`: "A Pagar"
+
+**Após receber:** A compra fica marcada como "Recebida" e não pode ser reprocessada.
 
 ---
 
@@ -553,6 +746,31 @@ Apenas itens com `status = 'disponivel'` são exibidos.
 |-----------|---------|-----------|
 | #456 | João | Venda Direta - Chaveiro PLA - João |
 | #456 | Lety Studio 3D | Venda Direta - Chaveiro PLA - Lety Studio 3D |
+
+### 5.1 Custo Médio Ponderado (CMP)
+
+**Fórmula:**
+```
+CMP = (estoque_atual × custo_atual + qtd_nova × custo_compra) / (estoque_atual + qtd_nova)
+```
+
+**Quando é aplicado:**
+- Ao **receber compra** via Módulo de Compras (seção 4.4)
+- Ao **receber material** direto na tela de Materiais (botão "Receber Material")
+
+**Impacto:** Atualiza automaticamente o campo `materiais.custo_unitario` com o novo custo médio ponderado.
+
+**Exemplo:**
+```
+Estoque atual: 500g a R$ 0,12/g
+Nova compra: 1000g a R$ 0,15/g
+
+CMP = (500 × 0,12 + 1000 × 0,15) / (500 + 1000)
+CMP = (60 + 150) / 1500
+CMP = R$ 0,14/g  ← novo custo unitário do material
+```
+
+**Nota:** O CMP é calculado em tempo real. Após receber material, o custo exibido na tabela de Materiais e usado nos cálculos de orçamento já reflete o novo valor.
 
 ---
 
@@ -746,8 +964,8 @@ Cada cor abre `QColorDialog`. **Clique direito** abre menu:
 | Informação | Fonte |
 |------------|-------|
 | **Nome do App** | `__app_name__` = "Lety Studio 3D ERP" |
-| **Versão** | `__version__` = "1.4.4" |
-| **Data de Release** | `__release_date__` = "2026-05-27" |
+| **Versão** | `__version__` = "1.4.9" |
+| **Data de Release** | `__release_date__` = "2026-06-14" |
 | **Copyright** | "© 2026 Lety Studio 3D" |
 | **Site** | `empresa_website` (se configurado) |
 | **E-mail** | `empresa_email` (se configurado) |
@@ -852,13 +1070,13 @@ Desconto proporcional (multi-produto):
 [
     ("",             ["dashboard"]),              # Sem label
     ("Cadastros",    ["clientes", "materiais", "impressoras", "composicao"]),
-    ("Operacional",  ["orcamentos", "pedidos", "producao", "estoque"]),
+    ("Operacional",  ["orcamentos", "pedidos", "producao", "estoque", "compras"]),
     ("Financeiro",   ["financeiro", "relatorios"]),
     ("",             ["configuracoes"]),           # Sem label
 ]
 ```
 
-**12 chaves de navegação** com labels em Title Case.
+**13 chaves de navegação** com labels em Title Case.
 
 ### Classes de Navbar
 
@@ -971,19 +1189,152 @@ Acessado via "Ver Orçamento" na Produção. Cria uma tela separada (chave `orca
    → Recebe na hora se quiser (Financeiro > Receber)
 ```
 
-### Fluxo 4: Cancelamento com validação
+### Fluxo 4: Cancelamento cascade (v1.4.9)
 
 ```
 1. Orçamento aprovado, produção "Em Produção"
-2. Pedidos > Tenta cancelar
-   → BLOQUEADO: "O orçamento está em produção. Cancele a produção antes."
-3. Produção > Cancela a produção
-4. Pedidos > Cancelar → OK, status "Cancelado", contas canceladas
+2. Pedidos > Seleciona pedido > Cancelar Selecionados
+   → Cancelamento CASCADE:
+     a. Busca todas as produções vinculadas
+     b. Para cada produção: pergunta reverter estoque (se FINALIZADO)
+     c. Cancela produções
+     d. Cancela contas a receber (Pendente/Vencido → Cancelado)
+     e. Orçamento → "Cancelado"
+   → Tudo cancelado em um único clique
+```
+
+### Fluxo 5: Compra de material com CMP
+
+```
+1. COMPRA
+   Compras > Nova Ordem de Compra
+   Fornecedor: Filamentos BR
+   Data: hoje, Vencimento: 30 dias
+   Item: PLA Azul, 2000g, R$ 0,14/g
+   Salvar
+
+2. RECEBIMENTO
+   Clica "Receber Compra"
+   → Estoque PLA Azul: +2000g
+   → CMP calculado: (500×0,12 + 2000×0,14) / (500+2000) = R$ 0,136/g
+   → materiais.custo_unitario atualizado automaticamente
+   → Conta a pagar criada: "Compra - Filamentos BR", R$ 280,00
+
+3. FINANCEIRO
+   Financeiro > Contas a Pagar > Pagar Selecionados
+```
+
+### Fluxo 6: Produção com baixa automática de material
+
+```
+1. PRÉ-REQUISITO
+   Orçamento aprovado com material PLA Azul (5g por unidade, qtd 4)
+   Estoque PLA Azul: 50g
+
+2. INICIAR PRODUÇÃO
+   Produção > Iniciar
+   → Abre _ConfirmarBaixaDialog:
+     PLA Azul | Necessário: 20g | Estoque: 50g | OK (verde)
+   → "Confirmar Baixa" habilitado
+   → Confirma → estoque PLA Azul: 50g → 30g
+
+3. SE ESTOQUE INSUFICIENTE
+   Se estoque PLA Azul fosse 10g:
+   → Diálogo mostra: Necessário: 20g | Estoque: 10g | Insuficiente (vermelho)
+   → Botão "Confirmar Baixa" DESABILITADO
+   → Produção BLOQUEADA — precisa comprar material primeiro
+```
+
+### Fluxo 7: Rastreamento de progresso na produção
+
+```
+1. PRODUÇÃO EM ANDAMENTO
+   Produção mostra: Progresso "0/4"
+
+2. REGISTRAR PRODUÇÃO
+   Clica "Ver Itens" → abre diálogo com itens
+   Clique esquerdo no item → progresso "1/4"
+   Repete → "2/4", "3/4", "4/4"
+
+3. AUTO-FINALIZAÇÃO
+   Ao atingir "4/4" → status muda automaticamente para FINALIZADO
+
+4. CORREÇÃO
+   Se precisar desfazer: clique direito → "3/4"
+   → Status volta automaticamente para EM_PRODUCAO
+
+5. PEDIDO COMPLETO
+   Quando todos os itens FINALIZADOS → pedido muda para "Finalizado"
+```
+
+### Fluxo 8: Resumo de materiais antes de produzir
+
+```
+1. ORÇAMENTO COM 3 PRODUTOS
+   Orçamentos > seleciona orçamento > "Resumo Materiais"
+   → Abre diálogo com tabela:
+     PLA Azul    | 150g | Gr | Estoque: 50g  | Insuficiente | Comprar: 100g
+     PETG Preto  | 80g  | Gr | Estoque: 200g | OK           | -
+     Cola XYZ    | 3un  | Un | Estoque: 10un | OK           | -
+
+2. PLANEJAMENTO
+   Usuário identifica que precisa comprar PLA Azul
+   Vai em Compras > cria ordem para PLA Azul
 ```
 
 ---
 
 ## 12. Histórico de Versões
+
+### v1.4.9 (14/06/2026)
+
+**Novo — Módulo de Compras**
+- Tela de Compras com criação de ordem de compra (fornecedor, data, vencimento)
+- Adição de itens com seleção de material, quantidade e valor unitário
+- Botão "Novo Material" para criar material inline (Nome, Tipo, Cor, Classificação, Unidade, Fornecedor)
+- Botão "Receber Compra" que atualiza estoque, calcula custo médio ponderado (CMP) e cria conta a pagar
+
+**Novo — Custo Médio Ponderado (CMP)**
+- Fórmula: `(estoque_atual × custo_atual + qtd_nova × custo_compra) / (estoque_atual + qtd_nova)`
+- Aplicado automaticamente ao receber compra ou receber material direto
+- Atualiza `materiais.custo_unitario` automaticamente
+
+**Novo — Resumo de Materiais por Orçamento**
+- Botão "Resumo Materiais" na tela de Orçamentos
+- Tabela com: Material, Total Necessário, Unidade, Estoque Atual, Status, Sugestão Compra
+- Status OK/Insuficiente com cores verde/vermelha
+- Sugestão de compra quando estoque < necessário
+
+**Novo — Baixa Automática de Material ao Iniciar Produção**
+- Diálogo `_ConfirmarBaixaDialog` ao clicar "Iniciar" na Produção
+- Mostra materiais necessários com status de estoque
+- Bloqueia início se estoque insuficiente (botão desabilitado + aviso vermelho)
+- Deduz estoque automaticamente ao confirmar
+
+**Novo — Rastreamento de Quantidade na Produção**
+- Campo `quantidade_produzida` por produção
+- Coluna "Progresso" na tela principal (ex: "2/4")
+- Diálogo "Ver Itens" com progresso por item
+- Clique esquerdo = +1, clique direito = -1
+- Auto-finalização quando produzido >= quantidade
+- Auto-volta para EM_PRODUCAO ao decrementar de completo
+- Pedido muda para "Finalizado" quando todos itens FINALIZADOS
+
+**Novo — Cancelamento Cascade**
+- Cancelar pedido em Pedidos cancela TODAS as produções + contas a receber em cascata
+- Se produção FINALIZADO: pergunta reverter estoque de matéria-prima
+- Botão "Cancelar" individual na tela de Produção
+- Removido bloqueio "Cancele a produção antes"
+
+**Melhoria — Detalhes ao Excluir Material**
+- Diálogo mostra lista de orçamentos vinculados (número, cliente, status)
+- Mostra lista de produções vinculadas (ID, status, orçamento)
+
+**Melhoria — Seleção por Clique em Pedidos/Produção**
+- Checkboxes removidos
+- Clique na linha seleciona
+- Ctrl+clique para seleção múltipla
+- Botões funcionam nas linhas selecionadas
 
 ### v1.4.8 (01/06/2026)
 
